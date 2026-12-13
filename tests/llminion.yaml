@@ -1,0 +1,145 @@
+# Test configuration: the whole server under test is defined here.
+# ${VAR} references come from tests/.env (see tests/.env.example).
+
+llm:
+  base_url: ${LLM_BASE_URL}
+  model: ${LLM_MODEL}
+  api_key: ${LLM_API_KEY:-}
+  timeout: 150
+  max_retries: ${LLM_MAX_RETRIES:-2}
+
+state:
+  # Jobs and evaluations live in Redis, so the two replicas in
+  # docker-compose (llminion and llminion-2) share them. Without REDIS_HOST
+  # the state would stay inside each process.
+  redis:
+    host: ${REDIS_HOST:-}
+  lease_ttl: 6
+
+jobs:
+  # CI lowers this for rate-limited providers (see tests/.env.example).
+  max_concurrency: ${JOBS_MAX_CONCURRENCY:-2}
+  # Callbacks may only go to the test runner (never to hosts that
+  # pytest-openapi invents, such as example.com).
+  callback_allowed_hosts: [test]
+
+workflows:
+  - name: summarize_text
+    path: /v1/summarize-text
+    description: Summarizes the given text into a concise summary.
+    temperature: 0
+    max_tokens: 256
+    output_schema:
+      type: string
+    prompt: |
+      Clean up and summarize the user message in less than 30 words.
+    examples:
+      - text: >-
+          The city council met on Tuesday to discuss the new bike lanes. After
+          two hours of debate, members voted 7 to 2 to fund a pilot program on
+          Main Street, starting next spring.
+
+  - name: extract_person
+    path: /v1/extract-person
+    description: Extracts the name and age of the person described in the text as JSON.
+    temperature: 0
+    max_tokens: 256
+    output_schema:
+      type: object
+      properties:
+        name:
+          type: string
+          description: The person's full name.
+        age:
+          type: integer
+          description: The person's age in years.
+      required: [name, age]
+    execution:
+      type: prompt
+      prompt: |
+        The user message describes one person.
+        Extract their full name and their age in years.
+    examples:
+      - text: Alice Smith turned 31 last week.
+
+  - name: capital_city_fenced
+    path: /v1/capital-city
+    description: Returns the capital city of the country named in the text.
+    temperature: 0
+    max_tokens: 128
+    output_schema:
+      type: string
+    prompt: |
+      Reply with the capital city of the country in the user message.
+      IMPORTANT: put your answer inside a markdown code block that starts
+      with ``` and ends with ```, and add an empty line before and after it.
+    examples:
+      - text: France
+
+  - name: book_title_extraction
+    path: /v1/extract-book-title
+    description: Takes an image of a book cover and extracts the book title as a string.
+    timeout: 240
+    temperature: 0
+    max_tokens: 2048
+    input_requirements:
+      content_types: [image]
+      description: Requires one image of a book cover
+    output_schema:
+      type: string
+    execution:
+      type: prompt
+      prompt: |
+        The image is a book cover.
+        It likely includes the title, the author and perhaps a subtitle, publisher information, series and perhaps even a promotional sticker.
+        Print the title of the book only, without any additional text.
+        Only the title, nothing else.
+    examples:
+      - image_path: images/book_cover.jpg
+
+  - name: nutrition_information_extraction
+    path: /v1/extract-nutrition-information
+    description: Takes an image of a packaged food product label and extracts the nutrition information as JSON.
+    temperature: 0
+    max_tokens: 2048
+    input_requirements:
+      content_types: [image]
+      description: Requires one image of a food product nutrition label
+    output_schema:
+      type: object
+      properties:
+        calories:
+          type: integer
+          description: Total calories per serving.
+        serving_size:
+          type: number
+          description: Numeric serving size value.
+        unit:
+          type: string
+          description: Unit of measurement for serving size (e.g., "g", "ml", "oz", "cup").
+      required: [calories, serving_size, unit]
+    execution:
+      type: prompt
+      prompt: |
+        The image is the label of a packaged food product.
+
+        Extract the following information from the nutrition facts label:
+
+        - calories: total calories per serving (integer)
+        - serving_size: numeric serving size value (float)
+        - unit: unit of measurement for serving size (string, e.g., "g", "ml", "oz", "cup")
+    evaluation:
+      repeat: 2
+      threshold: 2
+      cases:
+        - id: calories-label-180
+          steps:
+            - input:
+                image_path: images/nutrition_label.jpeg
+                max_tokens: 2048
+              expectations:
+                - type: oneOf
+                  values:
+                    - {calories: 180, serving_size: 40.0, unit: g}
+                    - {calories: 180, serving_size: 2.0, unit: pieces}
+                    - {calories: 180, serving_size: 2.0, unit: pcs}

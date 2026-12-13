@@ -1,154 +1,44 @@
-# CLAUDE.md — MCP Server Template
+# CLAUDE.md — llminion
 
-This repo is a **template** for building Python MCP servers. It is not a runnable application itself — the `server/` directory contains placeholder code that the user replaces with their actual tools.
+llminion serves prompt workflows defined in one YAML file as MCP tools (`/mcp`, FastMCP streamable-http) and asynchronous REST endpoints (FastAPI), both on port 8000. The config file is the whole server; the Helm chart's `values.yaml` `config:` block is rendered into it.
 
 ## Architecture
 
-Every dev operation runs through Docker Compose. There is no expectation that Python or any tool is installed locally — Docker is the only requirement.
-
 ```
-Dockerfile               ← root; builds the MCP server image
-server/main.py           ← the MCP server (FastMCP, streamable-http, port 8000)
-server/__init__.py       ← version string: __version__ = "x.y.z"
-pyproject.toml           ← dependencies + tool config (black/ruff/isort/docformatter)
-```
-
-## Key Conventions
-
-### Source directory
-Server code lives in `server/`. All tooling (reformat, lint, test Dockerfiles) references `server/`. When the user renames this to their actual module name, they must update every path in: `Dockerfile`, `reformat/Dockerfile`, `lint/Dockerfile`, `docs-validate/Dockerfile`, `tests/Dockerfile`, `tests/docker-compose.yaml`, `reformat/reformat.sh`, `lint/lint.sh`, `pyproject.toml`.
-
-### Placeholders to replace
-- `<SERVER-NAME>` — hyphenated (Docker image name, GitHub repo name, badge URLs)
-- `<ORGANIZATION>` — GitHub org or username
-
-### Version
-`server/__init__.py` holds `__version__`. CI reads it with a regex (no import needed). Bumping this above the last git tag triggers a stable Docker Hub release on the next main push.
-
-### MCP transport
-FastMCP with `transport="streamable-http"`. Endpoint at `/mcp` (POST). Port 8000. This is the current MCP standard — prefer it over the older SSE transport.
-
-Always use Pydantic BaseModels with detailed Field descriptions when writing tools.
-
-## Directory Structure
-
-```
-reformat/               docker-compose + Dockerfile + reformat.sh
-                        runs black, docformatter, isort on server/ and tests/
-                        volume-mounts project root so changes write back to host
-
-lint/                   docker-compose + Dockerfile + lint.sh
-                        runs ruff check on server/ and tests/ (read-only)
-
-docs-validate/          docker-compose + Dockerfile
-                        runs mkdocs build --strict
-                        volume-mounts project root for docs/ and mkdocs.yml
-
-tests/                  docker-compose with TWO services:
-                        1. mcp-server  — root Dockerfile, health-checked on port 8000
-                        2. test        — tests/Dockerfile, waits for server healthy
-                        test command: pytest --mcp-tools=http://mcp-server:8000 tests/
-
-inspector/              docker-compose with TWO services:
-                        1. mcp-server  — same as above
-                        2. mcp-inspector — ghcr.io/modelcontextprotocol/inspector
-                        inspector pre-pointed at http://mcp-server:8000/mcp
-                        UI accessible at http://localhost:6274 (check logs for token)
-
-.github/workflows/ci.yaml   full pipeline (see below)
-.vscode/tasks.json           tasks: test, lint, reformat, validate-docs, inspector
-scripts/semver_compare.py    used by CI to compare version strings
+server/main.py         create_app(): FastAPI routes + FastMCP http_app mounted at /; --check
+server/config.py       YAML load, ${VAR}/${VAR:-default} substitution, Pydantic validation (extra=forbid)
+server/workflows.py    system prompt + schema instructions, OpenAI-SDK call, output guardrails
+server/state.py        jobs and evaluation state: in process, or shared in Redis (synced-memory) with leases
+server/jobs.py         job store, bounded concurrency, callback delivery with retries
+server/api.py          REST routes, request/response models, OpenAPI examples + callbacks
+server/mcp_tools.py    one tool per workflow; input model built from input_requirements
+server/evaluation.py   evaluation parsing, expectation checks, background runner
+server/__init__.py     __version__ (CI reads it by regex)
+helm/llminion/         chart; keep Chart.yaml version/appVersion equal to __version__
 ```
 
-## CI/CD Pipeline
+Every dev operation runs through Docker Compose. Never install anything locally.
 
-Jobs and their dependencies:
+## Guardrails (must be kept)
 
-```
-reformat → lint     (parallel after reformat)
-reformat → test
-           ↓
-         detect-changes
-           ↓ (main only, when changed)
-         publish  →  publish-docs
-```
+All LLM output, whether it comes through MCP, REST or evaluation, goes through `apply_guardrails` in `server/workflows.py`:
+- code fences removed: a wrapping fence for strings; exactly one block for objects
+- strings trimmed: the result, or every string value inside an object
+- objects must be JSON objects that validate against `output_schema`; JSON mode is requested
 
-- **reformat**: on non-main branches, commits reformatted code back to the branch
-- **publish**: pushes to Docker Hub using `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` secrets
-  - stable: tags both `x.y.z` and `latest`
-  - dev: tags only `x.y.z.devYYYYMMDDHHMM`
-- **publish-docs**: runs `mike deploy` to gh-pages (only if `docs/` dir and `mkdocs.yml` exist)
+## Conventions
 
-The old `.github/ci.yaml` is superseded by `.github/workflows/ci.yaml`. The old file can be deleted.
-
-## Adding Tools
-
-Edit `server/main.py`. Always use Pydantic BaseModels with `Field` descriptions for input validation:
-
-```python
-from pydantic import BaseModel, Field
-
-class MyToolInput(BaseModel):
-    """Input model for my_tool."""
-    param: str = Field(description="Description of the parameter")
-
-@mcp.tool()
-def my_tool(input: MyToolInput) -> str:
-    """What this tool does (shown in MCP clients)."""
-    return f"result: {input.param}"
-```
-
-Run `inspector` task to test in the browser UI, or `test` task to run the automated suite.
-
-## JSON Schema Conventions
-
-When defining tool input schemas with Pydantic, follow these rules:
-
-### No null values allowed
-By default, JSON Schema allows `null` for any type. To explicitly reject null values, use `json_schema_extra` to add the `not: {type: null}` constraint:
-
-```python
-from pydantic import BaseModel, Field
-
-class GetCapitalInput(BaseModel):
-    """Input model for get_capital tool."""
-
-    nation: str = Field(
-        json_schema_extra={
-            "type": "string",
-            "not": {"type": "null"},
-            "description": "The name of the Eberron nation."
-        }
-    )
-```
-
-This generates:
-```json
-{
-  "type": "object",
-  "properties": {
-    "nation": {
-      "type": "string",
-      "not": {"type": "null"},
-      "description": "The name of the Eberron nation."
-    }
-  },
-  "required": ["nation"]
-}
-```
-
-**Why this matters**: Per JSON-RPC 2.0 spec, `params: null` is an **Invalid Request** (`-32600`), while missing required params or wrong types is **Invalid Params** (`-32602`). Without the `not: {type: null}` constraint, null values may be accepted and validated differently than intended.
+- Pydantic models with a `Field(description=...)` on every field, for both MCP inputs and REST models. pytest-openapi and pytest-mcp-tools fail on missing descriptions.
+- Reject nulls. Optional fields default to a value and carry `not: {type: null}` (see `_no_null` in api.py and `_NOT_NULL` in mcp_tools.py). They are never `Optional[...]`.
+- A REST validation error must keep FastAPI's 422 shape (`detail` is a list). Raise `RequestValidationError`, not `HTTPException(422, "string")`, on workflow routes. Lenient pytest-openapi validates 422 bodies against that schema.
+- `/private/*` and `/mcp` are excluded from pytest-openapi (`--openapi-ignore`).
 
 ## Testing
 
-Tests use `pytest-mcp-tools==0.2.0`. The `--mcp-tools=http://mcp-server:8000` flag points the plugin at the running server. The test container depends on `mcp-server` being healthy before starting.
+All tests are black-box: call an endpoint, check the response. `tests/docker-compose.yaml` is the single environment:
+- `redis` and two replicas, `llminion` and `llminion-2` (the root Dockerfile, sharing state through Redis), configured by `tests/llminion.yaml`, calling the LLM from `tests/.env` (gitignored; copy from `tests/.env.example`)
+- `test`: pytest with `--mcp-tools` and `--openapi`; receives callbacks on `http://test:9000` (the test config allows only that host)
 
-Add tests in `tests/test_*.py`. The `test_unit.py` placeholder just asserts True.
+Add a workflow to `tests/llminion.yaml` to get its generated contract tests. pytest-mcp-tools calls tools with a 10 s timeout, so MCP examples must answer quickly.
 
-## Dependencies
-
-Install order in Dockerfiles: `pip install -e ".[<group>]"` — the package is editable-installed from the copied `pyproject.toml`. Groups:
-- `.[dev]` — reformat + lint containers
-- `.[test]` — test container
-- `.[docs]` — docs-validate container
-- base (no extras) — root Dockerfile / production server
+Tasks: `test`, `lint`, `reformat`, `helm-lint`, `inspector`, `validate-docs` (see `.vscode/tasks.json`).

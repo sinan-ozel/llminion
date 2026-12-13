@@ -11,7 +11,8 @@ echo ""
 echo "=========================================="
 echo "Running docformatter (docstring formatter)..."
 echo "=========================================="
-docformatter server/ tests/
+# docformatter exits 3 when it changed files; that is success here.
+docformatter server/ tests/ || [ $? -eq 3 ]
 
 echo ""
 echo "=========================================="

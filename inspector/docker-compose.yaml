@@ -1,33 +1,40 @@
+# Run llminion with the test configuration next to the MCP Inspector.
+# The LLM endpoint comes from tests/.env.
 services:
-  mcp-server:
+  llminion:
     build:
       context: ..
       dockerfile: Dockerfile
-    container_name: mcp-server
+    container_name: llminion-inspect
     ports:
       - "8000:8000"
+    env_file:
+      - ../tests/.env
+    environment:
+      - LLMINION_CONFIG=/config/llminion.yaml
+    volumes:
+      - ../tests/llminion.yaml:/config/llminion.yaml:ro
+      - ../tests/images:/config/images:ro
     networks:
       - mcp-network
     healthcheck:
-      test: ["CMD-SHELL", "python -c 'import socket; socket.create_connection((\"localhost\", 8000), timeout=2)' || exit 1"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=4)"]
       interval: 5s
       timeout: 5s
       retries: 12
-      start_period: 20s
-    environment:
-      - PYTHONUNBUFFERED=1
+      start_period: 10s
 
   mcp-inspector:
     image: ghcr.io/modelcontextprotocol/inspector:latest
     container_name: mcp-inspector
-    entrypoint: ["node", "/app/client/bin/start.js", "--transport", "streamable-http", "--server-url", "http://mcp-server:8000/mcp"]
+    entrypoint: ["node", "/app/client/bin/start.js", "--transport", "streamable-http", "--server-url", "http://llminion:8000/mcp"]
     ports:
       - "127.0.0.1:6274:6274"
       - "127.0.0.1:6277:6277"
     networks:
       - mcp-network
     depends_on:
-      mcp-server:
+      llminion:
         condition: service_healthy
     extra_hosts:
       - "host.docker.internal:host-gateway"

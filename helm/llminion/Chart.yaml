@@ -1,0 +1,19 @@
+apiVersion: v2
+name: llminion
+description: Prompt workflows defined in YAML, served as MCP tools and asynchronous REST endpoints.
+type: application
+
+# version    — chart version.
+# appVersion — the Docker image tag the chart deploys by default.
+# Keep both equal to __version__ in server/__init__.py.
+version: 0.1.0
+appVersion: "0.1.0"
+
+keywords:
+  - llm
+  - mcp
+  - workflows
+
+maintainers:
+  - name: Sinan Ozel
+    email: coding@sinan.slmail.me

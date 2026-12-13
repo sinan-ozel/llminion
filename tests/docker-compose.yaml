@@ -1,19 +1,69 @@
+# One test environment: the server is built from the root Dockerfile and
+# configured entirely by tests/llminion.yaml; the LLM it calls is the
+# existing server named in tests/.env. Two replicas of the server share their
+# jobs and evaluations through Redis, exactly as in the Helm chart. The test
+# runner is black-box: it only talks to llminion over HTTP (REST + MCP) and
+# receives callbacks on :9000.
 services:
-  mcp-server:
-    build:
-      context: ..
-      dockerfile: Dockerfile
-    container_name: mcp-server
+  redis:
+    image: redis:7-alpine
     networks:
       - test-network
     healthcheck:
-      test: ["CMD-SHELL", "python -c 'import socket; socket.create_connection((\"localhost\", 8000), timeout=2)' || exit 1"]
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  llminion:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: llminion-test:latest
+    container_name: llminion
+    env_file:
+      - .env
+    environment:
+      - LLMINION_CONFIG=/config/llminion.yaml
+      - REDIS_HOST=redis
+    depends_on:
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./llminion.yaml:/config/llminion.yaml:ro
+      - ./images:/config/images:ro
+    networks:
+      - test-network
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=4)"]
       interval: 5s
       timeout: 5s
       retries: 12
-      start_period: 20s
+      start_period: 10s
+
+  # A second replica of the same server (same image, same config).
+  llminion-2:
+    image: llminion-test:latest
+    container_name: llminion-2
+    env_file:
+      - .env
     environment:
-      - PYTHONUNBUFFERED=1
+      - LLMINION_CONFIG=/config/llminion.yaml
+      - REDIS_HOST=redis
+    depends_on:
+      llminion:
+        condition: service_healthy
+    volumes:
+      - ./llminion.yaml:/config/llminion.yaml:ro
+      - ./images:/config/images:ro
+    networks:
+      - test-network
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=4)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
 
   test:
     build:
@@ -21,9 +71,23 @@ services:
       dockerfile: tests/Dockerfile
     container_name: test-runner
     depends_on:
-      mcp-server:
+      llminion:
         condition: service_healthy
-    command: pytest --mcp-tools=http://mcp-server:8000 tests/
+      llminion-2:
+        condition: service_healthy
+    environment:
+      - LLMINION_URL=http://llminion:8000
+      - LLMINION_PEER_URL=http://llminion-2:8000
+      - CALLBACK_BASE_URL=http://test:9000
+    command:
+      - pytest
+      - -v
+      - --mcp-tools=http://llminion:8000
+      - --openapi=http://llminion:8000
+      - --openapi-ignore=^/(mcp|private)
+      - --openapi-no-strict-example-checking
+      - --openapi-request-interval=${OPENAPI_REQUEST_INTERVAL:-0}
+      - tests/
     networks:
       - test-network
 

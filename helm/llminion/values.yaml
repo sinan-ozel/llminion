@@ -1,0 +1,156 @@
+# llminion: the `config` block below IS the server. It is rendered verbatim
+# into /config/llminion.yaml. Add a workflow here and you have a new MCP tool
+# and a new REST endpoint; nothing else to build or deploy.
+
+image:
+  repository: sinanozel/llminion
+  tag: ""          # defaults to the chart's appVersion
+  pullPolicy: IfNotPresent
+
+# Replicas share jobs and evaluations through Redis (see `redis` below). Without
+# Redis (redis.enabled: false and no redis.external.host) the state lives in
+# each pod, so run a single replica.
+replicaCount: 2
+
+# Shared state. The chart runs a small Redis for it, with no persistence: it
+# only holds jobs and evaluations in flight and finished jobs for polling.
+# Redis has no password; the NetworkPolicy lets only llminion pods reach it.
+redis:
+  enabled: true
+  image:
+    repository: redis
+    tag: 7-alpine
+    pullPolicy: IfNotPresent
+  networkPolicy: true
+  resources: {}
+  nodeSelector: {}
+  # Use an existing Redis instead: set enabled: false and a host. For a
+  # password, TLS or a database number, set config.state.redis directly
+  # (password: ${REDIS_PASSWORD:-}, ssl: true, db: 1) and pass the secret
+  # through `env`.
+  external:
+    host: ""
+    port: 6379
+
+service:
+  type: ClusterIP
+  port: 8000
+
+# API key for the LLM endpoint, exposed to the server as $LLM_API_KEY
+# (referenced from config.llm.api_key below). Either name an existing
+# Secret, or give a value and the chart creates the Secret.
+llmApiKey:
+  existingSecret: ""
+  key: api-key
+  value: ""
+
+# Extra environment variables for ${VAR} references in `config`.
+env: []
+#  - name: LLM_BASE_URL
+#    value: http://llama-server:8080/v1
+
+# Mount extra files, e.g. images referenced by evaluation cases
+# (image_path is resolved relative to /config).
+extraVolumes: []
+extraVolumeMounts: []
+
+resources: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}
+
+# Optional llama.cpp model server in the same release, on an NVIDIA GPU.
+# When enabled, the chart points config.llm.base_url and config.llm.model at
+# it; every other config.llm setting still applies. The image bakes in the
+# model, and the tag selects it (model names below are the tags):
+#   sinanozel/llama.cuda.6gb   (6 GB VRAM)   gemma4-e2b, qwen3.5-4b,
+#                                            qwen3.5-2b, qwen3.5-0.8b, qwen3-vl-2b
+#   sinanozel/llama.cuda.12gb  (12 GB VRAM)  qwen3.5-4b
+# The cluster needs the NVIDIA device plugin (or GPU operator), so that
+# `nvidia.com/gpu` is a schedulable resource. See examples/values-gpu.yaml.
+llamacpp:
+  enabled: false
+  replicaCount: 1
+  image:
+    repository: sinanozel/llama.cuda.6gb
+    tag: gemma4-e2b
+    pullPolicy: IfNotPresent
+  # Name sent in requests; llama.cpp serves the model baked into the image.
+  model: gemma4-e2b
+  port: 8080
+  # Extra llama.cpp server arguments, e.g. ["--ctx-size", "8192", "--parallel", "2"].
+  args: []
+  # Set to "nvidia" if the cluster uses a RuntimeClass for the NVIDIA runtime.
+  runtimeClassName: ""
+  # The GPU request is what schedules the pod onto a GPU node.
+  resources:
+    limits:
+      nvidia.com/gpu: 1
+  nodeSelector: {}
+  tolerations: []
+  #  - key: nvidia.com/gpu
+  #    operator: Exists
+  #    effect: NoSchedule
+
+config:
+  # The LLM endpoint: any OpenAI-compatible chat-completions server
+  # (llama.cpp, llama-swap, Ollama, vLLM, OpenAI, ...).
+  llm:
+    base_url: http://llama-server:8080/v1
+    model: gemma4:e2b
+    api_key: ${LLM_API_KEY:-}
+    timeout: 150
+    # extra_body: {}            # merged into every completion request
+
+  # Optional named endpoints; a workflow selects one with `provider: <name>`.
+  providers: {}
+  #  vision:
+  #    base_url: http://vision-server:8080/v1
+  #    model: gemma4:e4b
+
+  jobs:
+    max_concurrency: 2          # LLM calls running at once for REST jobs
+    retention: 1000             # finished jobs kept for GET /v1/jobs/{id} (without Redis)
+    callback_timeout: 10        # seconds per callback POST
+    callback_retries: 3
+    callback_allowed_hosts: []  # empty = any host
+
+  # The chart fills in state.redis (see `redis` above); tune the rest here.
+  state:
+    job_ttl: 86400              # seconds a finished job stays pollable
+    lease_ttl: 30               # seconds without a heartbeat before a running
+                                # job counts as lost (its pod died)
+
+  workflows:
+    - name: summarize_text
+      path: /v1/summarize-text
+      description: Summarizes the given text into a concise summary.
+      output_schema:
+        type: string
+      prompt: |
+        Clean up and summarize the user message in less than 50 words.
+      examples:
+        - text: >-
+            The city council met on Tuesday to discuss the new bike lanes and
+            voted 7 to 2 to fund a pilot program on Main Street.
+
+    - name: extract_person
+      path: /v1/extract-person
+      description: Extracts the name and age of the person described in the text as JSON.
+      temperature: 0
+      output_schema:
+        type: object
+        properties:
+          name:
+            type: string
+            description: The person's full name.
+          age:
+            type: integer
+            description: The person's age in years.
+        required: [name, age]
+      prompt: |
+        The user message describes one person.
+        Extract their full name and their age in years.
+      examples:
+        - text: Alice Smith turned 31 last week.

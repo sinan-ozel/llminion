@@ -1,0 +1,18 @@
+{{- if .Values.llamacpp.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "llminion.llamacppName" . }}
+  labels:
+    {{- include "llminion.labels" . | nindent 4 }}
+    app.kubernetes.io/component: llamacpp
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "llminion.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: llamacpp
+  ports:
+    - name: http
+      port: {{ .Values.llamacpp.port }}
+      targetPort: http
+{{- end }}

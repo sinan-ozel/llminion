@@ -1,0 +1,48 @@
+# llminion with its whole configuration inside this file (needs Docker Compose
+# 2.23 or later for `configs.content`).
+#
+#   export LLM_BASE_URL=http://host.docker.internal:8080/v1
+#   export LLM_MODEL=gemma4:e2b
+#   docker compose up
+#
+# MCP: http://localhost:8000/mcp   REST docs: http://localhost:8000/docs
+services:
+  llminion:
+    image: sinanozel/llminion:latest
+    ports:
+      - "8000:8000"
+    environment:
+      LLMINION_CONFIG: /config/llminion.yaml
+      LLM_BASE_URL: ${LLM_BASE_URL:?set LLM_BASE_URL to an OpenAI-compatible endpoint}
+      LLM_MODEL: ${LLM_MODEL:?set LLM_MODEL}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+    configs:
+      - source: llminion
+        target: /config/llminion.yaml
+    restart: unless-stopped
+
+configs:
+  llminion:
+    # `$$` keeps Compose from substituting; llminion expands ${VAR} itself.
+    content: |
+      llm:
+        base_url: $${LLM_BASE_URL}
+        model: $${LLM_MODEL}
+        api_key: $${LLM_API_KEY:-}
+
+      workflows:
+        - name: extract_person
+          path: /v1/extract-person
+          description: Extracts the name and age of the person described in the text as JSON.
+          temperature: 0
+          output_schema:
+            type: object
+            properties:
+              name: {type: string, description: The person's full name.}
+              age: {type: integer, description: The person's age in years.}
+            required: [name, age]
+          prompt: |
+            The user message describes one person.
+            Extract their full name and their age in years.
+          examples:
+            - text: Alice Smith turned 31 last week.

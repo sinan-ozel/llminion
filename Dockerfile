@@ -15,7 +15,7 @@ ARG IMAGE_URL
 
 WORKDIR /app
 
-COPY pyproject.toml .
+COPY pyproject.toml README.md LICENSE ./
 COPY server/ ./server/
 
 RUN pip install --no-cache-dir -e "."
@@ -34,4 +34,10 @@ LABEL org.opencontainers.image.title="${TITLE}" \
       org.opencontainers.image.created="${BUILD_DATE}" \
       org.opencontainers.image.revision="${GIT_REVISION}"
 
-CMD ["python", "server/main.py"]
+ENV LLMINION_CONFIG=/config/llminion.yaml \
+    PYTHONUNBUFFERED=1
+
+HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=6 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=4)" || exit 1
+
+CMD ["python", "-m", "server.main"]

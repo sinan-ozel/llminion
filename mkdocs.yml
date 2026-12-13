@@ -1,10 +1,10 @@
-site_name: <SERVER-NAME>
-site_description: ...
-site_author: <AUTHOR-NAME>
-site_url: https://<ORGANIZATION>.github.io/<SERVER-NAME>/
+site_name: llminion
+site_description: Prompt workflows defined in YAML, served as MCP tools and asynchronous REST endpoints.
+site_author: Sinan Ozel
+site_url: https://sinan-ozel.github.io/llminion/
 
-repo_name: <ORGANIZATION>/<SERVER-NAME>
-repo_url: https://github.com/<ORGANIZATION>/<SERVER-NAME>
+repo_name: sinan-ozel/llminion
+repo_url: https://github.com/sinan-ozel/llminion
 
 theme:
   name: material
@@ -75,8 +75,6 @@ markdown_extensions:
   - pymdownx.emoji:
       emoji_index: !!python/name:material.extensions.emoji.twemoji
       emoji_generator: !!python/name:material.extensions.emoji.to_svg
-  - pymdownx.arithmatex:
-      generic: true
   - attr_list
   - md_in_html
   - tables
@@ -87,12 +85,14 @@ markdown_extensions:
   - pymdownx.mark
   - pymdownx.tilde
 
-extra_javascript:
-  - javascripts/mathjax.js
-  - https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js
-
-extra_css:
-  - stylesheets/extra.css
-
 nav:
   - Home: index.md
+  - Deploy:
+      - Helm: helm.md
+      - Docker Compose: docker-compose.md
+  - Reference:
+      - Configuration: configuration.md
+      - REST API: rest-api.md
+      - MCP tools: mcp.md
+      - Output guardrails: guardrails.md
+      - Evaluation: evaluation.md

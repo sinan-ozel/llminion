@@ -1,0 +1,167 @@
+# Every setting of the chart in one file. Delete what you do not need; the
+# defaults are in values.yaml.
+#
+#   helm upgrade --install llminion oci://ghcr.io/sinan-ozel/charts/llminion \
+#     --kube-context <context> -n llminion --create-namespace \
+#     -f values-full.yaml
+
+image:
+  repository: sinanozel/llminion
+  tag: ""                      # empty = the chart's appVersion
+  pullPolicy: IfNotPresent
+
+# Pods share jobs and evaluations through Redis, so scale freely.
+replicaCount: 2
+
+service:
+  type: ClusterIP
+  port: 8000
+
+# API key of the LLM endpoint, exposed as $LLM_API_KEY. Name an existing
+# Secret (kubectl create secret generic llm-secret --from-literal=api-key=...),
+# or give `value` and the chart creates the Secret.
+llmApiKey:
+  existingSecret: llm-secret
+  key: api-key
+
+env: []                        # more variables for ${VAR} in config
+extraVolumes: []               # e.g. a ConfigMap with images for evaluations
+extraVolumeMounts: []          # mount them under /config
+
+resources:
+  requests: {cpu: 100m, memory: 256Mi}
+  limits: {memory: 512Mi}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}
+
+# Shared state: a small Redis in the release (no persistence, no password,
+# reachable only by llminion pods). To use your own Redis instead:
+#   redis: {enabled: false, external: {host: my-redis.db.svc, port: 6379}}
+redis:
+  enabled: true
+  image: {repository: redis, tag: 7-alpine, pullPolicy: IfNotPresent}
+  networkPolicy: true
+  resources: {}
+  nodeSelector: {}
+
+# A model server on an NVIDIA GPU in the same release. When enabled, the chart
+# sets config.llm.base_url and config.llm.model for you.
+llamacpp:
+  enabled: false
+  replicaCount: 1
+  image: {repository: sinanozel/llama.cuda.6gb, tag: gemma4-e2b, pullPolicy: IfNotPresent}
+  model: gemma4-e2b
+  port: 8080
+  args: []
+  runtimeClassName: ""         # "nvidia" if your cluster uses a RuntimeClass
+  resources:
+    limits:
+      nvidia.com/gpu: 1
+  nodeSelector: {}
+  tolerations: []
+
+# This block IS the server: it is rendered into /config/llminion.yaml.
+config:
+  llm:
+    base_url: http://llama-server:8080/v1
+    model: gemma4:e2b
+    api_key: ${LLM_API_KEY:-}
+    timeout: 150               # seconds per LLM call
+    max_retries: 2             # after 429, 5xx, timeouts; honors Retry-After
+    extra_body: {}             # merged into every completion request
+
+  # More endpoints; a workflow picks one with `provider: <name>`.
+  providers:
+    vision:
+      base_url: http://vision-server:8080/v1
+      model: gemma4:e4b
+
+  jobs:
+    max_concurrency: 2         # LLM calls at once for REST jobs
+    retention: 1000            # finished jobs kept (without Redis)
+    callback_timeout: 10
+    callback_retries: 3
+    callback_allowed_hosts: [my-service.example]   # empty = any host
+
+  state:
+    job_ttl: 86400             # seconds a finished job stays pollable
+    lease_ttl: 30              # a dead pod's jobs are reported failed after this
+
+  workflows:
+    - name: summarize_text
+      path: /v1/summarize-text
+      description: Summarizes the given text into a concise summary.
+      temperature: 0
+      max_tokens: 256
+      output_schema:
+        type: string
+      prompt: |
+        Clean up and summarize the user message in less than 50 words.
+      examples:
+        - text: >-
+            The city council met on Tuesday to discuss the new bike lanes and
+            voted 7 to 2 to fund a pilot program on Main Street.
+      # Test cases you run on the server: POST /private/evaluate/v1/summarize-text
+      evaluation:
+        repeat: 2
+        threshold: 2
+        cases:
+          - id: short-summary
+            steps:
+              - input:
+                  prompt: >-
+                    The city council met on Tuesday and voted 7 to 2 to fund a
+                    pilot program of new bike lanes on Main Street.
+                  max_tokens: 256
+                expectations:
+                  - type: contains
+                    value: bike
+
+    - name: extract_person
+      path: /v1/extract-person
+      description: Extracts the name and age of the person described in the text as JSON.
+      temperature: 0
+      output_schema:
+        type: object
+        properties:
+          name:
+            type: string
+            description: The person's full name.
+          age:
+            type: integer
+            description: The person's age in years.
+        required: [name, age]
+      prompt: |
+        The user message describes one person.
+        Extract their full name and their age in years.
+      examples:
+        - text: Alice Smith turned 31 last week.
+      evaluation:
+        cases:
+          - id: alice
+            steps:
+              - input:
+                  prompt: Alice Smith turned 31 last week.
+                expectations:
+                  - type: equals
+                    value: {name: Alice Smith, age: 31}
+
+    - name: book_title_extraction
+      path: /v1/extract-book-title
+      description: Extracts the title of the book shown on a cover image.
+      provider: vision           # uses config.providers.vision
+      timeout: 240
+      temperature: 0
+      max_tokens: 2048
+      input_requirements:
+        content_types: [image]
+        description: Requires one image of a book cover
+      output_schema:
+        type: string
+      prompt: |
+        The image is a book cover. Print the title of the book only,
+        without any additional text.
+      examples:
+        - image_url: https://example.com/book_cover.jpg

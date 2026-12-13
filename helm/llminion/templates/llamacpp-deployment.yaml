@@ -1,0 +1,63 @@
+{{- if .Values.llamacpp.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "llminion.llamacppName" . }}
+  labels:
+    {{- include "llminion.labels" . | nindent 4 }}
+    app.kubernetes.io/component: llamacpp
+spec:
+  replicas: {{ .Values.llamacpp.replicaCount }}
+  # A GPU is a whole device: a rolling update would start the new pod while
+  # the old one still holds the GPU, and the new pod would wait forever.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "llminion.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: llamacpp
+  template:
+    metadata:
+      labels:
+        {{- include "llminion.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: llamacpp
+    spec:
+      {{- with .Values.llamacpp.runtimeClassName }}
+      runtimeClassName: {{ . }}
+      {{- end }}
+      containers:
+        - name: llamacpp
+          image: "{{ .Values.llamacpp.image.repository }}:{{ .Values.llamacpp.image.tag }}"
+          imagePullPolicy: {{ .Values.llamacpp.image.pullPolicy }}
+          {{- with .Values.llamacpp.args }}
+          args:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.llamacpp.port }}
+          # Loading the model into GPU memory takes a while.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          {{- with .Values.llamacpp.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- with .Values.llamacpp.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.llamacpp.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

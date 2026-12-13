@@ -1,7 +1,7 @@
 name: CI/CD Pipeline
 
 env:
-  SERVER_NAME: <SERVER-NAME>
+  SERVER_NAME: llminion
 
 on:
   push:
@@ -78,9 +78,44 @@ jobs:
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      # The tests call a real LLM: Mistral's API, with the key in the
+      # MISTRAL_API_KEY secret. The free tier allows 1 request per second, so
+      # the server runs one LLM call at a time and pytest-openapi spaces its
+      # generated requests. Override the model with the repository variable
+      # LLM_MODEL (it must accept images and JSON mode).
+      - name: Create tests/.env
+        env:
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+          LLM_MODEL: ${{ vars.LLM_MODEL }}
+        run: |
+          if [ -z "$MISTRAL_API_KEY" ]; then
+            echo "::error::The MISTRAL_API_KEY secret is not set (secrets are not available to pull requests from forks)."
+            exit 1
+          fi
+          echo "::add-mask::$MISTRAL_API_KEY"
+          {
+            echo "LLM_BASE_URL=https://api.mistral.ai/v1"
+            echo "LLM_MODEL=${LLM_MODEL:-mistral-small-latest}"
+            echo "LLM_API_KEY=$MISTRAL_API_KEY"
+            echo "JOBS_MAX_CONCURRENCY=1"
+            echo "OPENAPI_REQUEST_INTERVAL=0.3"
+            echo "LLM_MAX_RETRIES=5"
+          } > tests/.env
+
       - name: Run Tests with Docker Compose
         run: |
           docker compose -f tests/docker-compose.yaml up --build --remove-orphans --force-recreate --abort-on-container-exit --exit-code-from test
+
+  helm-lint:
+    name: Lint Helm Chart
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Lint chart and validate rendered config
+        run: |
+          docker compose -f helm-lint/docker-compose.yaml run --rm --build check-config
 
   validate-docs:
     name: Validate Documentation
@@ -149,7 +184,7 @@ jobs:
           echo "BASE_COMMIT=$BASE_COMMIT"
           echo "Changed files since $LAST_TAG ($BASE_COMMIT):"
           git diff --name-only $BASE_COMMIT HEAD
-          if git diff --name-only $BASE_COMMIT HEAD | grep -E '^(server/|pyproject\.toml|Dockerfile|README)' > /dev/null; then
+          if git diff --name-only $BASE_COMMIT HEAD | grep -E '^(server/|pyproject\.toml|Dockerfile|README|helm/)' > /dev/null; then
             echo "Detected changes in server/, pyproject.toml, Dockerfile, or README"
             echo "changed=true" >> $GITHUB_OUTPUT
           else
@@ -163,7 +198,8 @@ jobs:
     permissions:
       id-token: write
       contents: write
-    needs: [test, lint, detect-changes, validate-docs]
+      packages: write
+    needs: [test, lint, helm-lint, detect-changes, validate-docs]
     if: needs.detect-changes.outputs.changed == 'true' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.event.pull_request.merged == true)
     outputs:
       is_stable: ${{ steps.set-version.outputs.is_stable }}
@@ -312,6 +348,29 @@ jobs:
             DOCS_URL=${{ env.IMG_DOCS_URL }}
             IMAGE_URL=${{ env.IMAGE_URL }}
 
+      # The chart goes to the GitHub Container Registry as an OCI artifact:
+      #   helm install llminion oci://ghcr.io/<owner>/charts/llminion --version X
+      # Its version and appVersion are the image version. (A new GHCR package
+      # is private until you make it public once, in the package settings.)
+      - name: Package and push Helm chart
+        if: steps.set-version.outputs.is_stable == 'true'
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: |
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          docker run --rm -i \
+            -e REGISTRY_TOKEN -e REGISTRY_USER -e VERSION -e OWNER \
+            -v "$PWD:/workspace" -w /workspace \
+            --entrypoint /bin/sh alpine/helm:3.16.4 -c '
+              set -e
+              echo "$REGISTRY_TOKEN" | helm registry login ghcr.io \
+                --username "$REGISTRY_USER" --password-stdin
+              helm package helm/llminion --version "$VERSION" \
+                --app-version "$VERSION" --destination /tmp/chart
+              helm push "/tmp/chart/llminion-${VERSION}.tgz" "oci://ghcr.io/${OWNER}/charts"
+            '
+
       - name: Tag Stable Release
         if: steps.set-version.outputs.is_stable == 'true'
         run: |
@@ -335,6 +394,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
+      pages: write
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -357,3 +417,22 @@ jobs:
           git fetch origin gh-pages --depth=1 || true
           mike deploy --push --update-aliases ${{ needs.publish.outputs.version }} latest
           mike set-default --push latest
+
+      # mike creates the gh-pages branch on its first deploy, but nothing
+      # serves it until GitHub Pages is switched on. Do that here, once.
+      # The built-in token is often not allowed to; if so, add a secret
+      # PAGES_TOKEN (a fine-grained token with "Pages: read and write" and
+      # "Administration: read and write" on this repository) or enable Pages
+      # by hand: Settings -> Pages -> Deploy from a branch -> gh-pages, /.
+      - name: Enable GitHub Pages
+        env:
+          GH_TOKEN: ${{ secrets.PAGES_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          if gh api "repos/${GITHUB_REPOSITORY}/pages" > /dev/null 2>&1; then
+            echo "GitHub Pages is already enabled."
+          elif gh api -X POST "repos/${GITHUB_REPOSITORY}/pages" \
+              -f "source[branch]=gh-pages" -f "source[path]=/" > /dev/null; then
+            echo "GitHub Pages enabled on gh-pages."
+          else
+            echo "::warning::Could not enable GitHub Pages. Enable it once: Settings -> Pages -> Deploy from a branch -> gh-pages, / (root), or add a PAGES_TOKEN secret."
+          fi

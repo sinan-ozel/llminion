@@ -1,0 +1,30 @@
+# The smallest useful deployment: one workflow, an LLM server you already run.
+#
+#   helm install llminion oci://ghcr.io/sinan-ozel/charts/llminion \
+#     --kube-context <context> -n llminion --create-namespace \
+#     -f values-simple.yaml
+
+config:
+  llm:
+    base_url: http://llama-server:8080/v1   # any OpenAI-compatible endpoint
+    model: gemma4:e2b
+  workflows:
+    - name: extract_person
+      path: /v1/extract-person
+      description: Extracts the name and age of the person described in the text as JSON.
+      temperature: 0
+      output_schema:
+        type: object
+        properties:
+          name:
+            type: string
+            description: The person's full name.
+          age:
+            type: integer
+            description: The person's age in years.
+        required: [name, age]
+      prompt: |
+        The user message describes one person.
+        Extract their full name and their age in years.
+      examples:
+        - text: Alice Smith turned 31 last week.

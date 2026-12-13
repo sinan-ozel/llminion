@@ -1,0 +1,52 @@
+# Lint the Helm chart, render it, and load the rendered llminion.yaml with
+# the server's own config loader: proves values.yaml is a valid server, both
+# with the defaults and with the GPU example.
+services:
+  helm:
+    image: alpine/helm:3.16.4
+    working_dir: /workspace
+    volumes:
+      - ..:/workspace:ro
+      - rendered:/rendered
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        helm lint helm/llminion &&
+        helm lint helm/llminion -f helm/llminion/examples/values-gpu.yaml &&
+        helm lint helm/llminion -f helm/llminion/examples/values-simple.yaml &&
+        helm lint helm/llminion -f helm/llminion/examples/values-full.yaml &&
+        helm template llminion helm/llminion -f helm/llminion/examples/values-simple.yaml --show-only templates/configmap.yaml > /rendered/simple.yaml &&
+        helm template llminion helm/llminion -f helm/llminion/examples/values-full.yaml --show-only templates/configmap.yaml > /rendered/full.yaml &&
+        helm template llminion helm/llminion --show-only templates/configmap.yaml > /rendered/default.yaml &&
+        helm template llminion helm/llminion -f helm/llminion/examples/values-gpu.yaml --show-only templates/configmap.yaml > /rendered/gpu.yaml &&
+        helm template llminion helm/llminion -f helm/llminion/examples/values-gpu.yaml --show-only templates/llamacpp-deployment.yaml > /rendered/gpu-deployment.yaml &&
+        grep -q 'nvidia.com/gpu: 1' /rendered/gpu-deployment.yaml &&
+        grep -q 'type: Recreate' /rendered/gpu-deployment.yaml &&
+        grep -q 'base_url: http://llminion-llamacpp:8080/v1' /rendered/gpu.yaml &&
+        ! helm template llminion helm/llminion | grep -q 'llamacpp' &&
+        grep -q 'host: llminion-redis' /rendered/default.yaml &&
+        helm template llminion helm/llminion --show-only templates/redis.yaml | grep -q 'kind: NetworkPolicy' &&
+        ! helm template llminion helm/llminion --set redis.enabled=false | grep -q 'llminion-redis' &&
+        helm template llminion helm/llminion --set redis.enabled=false --set redis.external.host=my-redis --show-only templates/configmap.yaml | grep -q 'host: my-redis' &&
+        echo "Rendered ConfigMaps and GPU deployment OK"
+
+  check-config:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    depends_on:
+      helm:
+        condition: service_completed_successfully
+    volumes:
+      - rendered:/rendered:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        for name in default gpu simple full; do
+        python -c "import yaml, sys; cm = yaml.safe_load(open('/rendered/$$name.yaml'));
+        open('/tmp/$$name-llminion.yaml', 'w').write(cm['data']['llminion.yaml'])" &&
+        python -m server.main --check /tmp/$$name-llminion.yaml || exit 1;
+        done
+
+volumes:
+  rendered:

@@ -3,33 +3,44 @@ requires = ["setuptools", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "<SERVER-NAME>"
+name = "llminion"
 dynamic = ["version"]
-description = ""
+description = "Prompt workflows defined in YAML, served as MCP tools and asynchronous REST endpoints."
 readme = "README.md"
 authors = [
-    { name = "", email = "" },
+    { name = "Sinan Ozel", email = "coding@sinan.slmail.me" },
 ]
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
-    "fastmcp>=3.2.4",
+    "fastmcp>=3.2.4,<4",
+    "fastapi>=0.115.0",
     "uvicorn>=0.30.0",
+    "openai>=1.50.0",
+    "httpx>=0.28.1",
+    "pydantic>=2.7",
+    "pyyaml>=6.0",
+    "jsonschema>=4.20",
+    "pillow>=10.0",
+    "synced-memory>=0.2.0",
 ]
 classifiers = [
     "Programming Language :: Python :: 3",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent"
 ]
 
+[project.scripts]
+llminion = "server.main:main"
+
 [project.optional-dependencies]
 test = [
-    "pytest>=7.0.0",             # For running tests
-    "pytest-cov>=3.0.0",         # For test coverage reporting
-    "pytest-depends>=1.0.1",     # For test dependency management
-    "pytest-mock>=3.14.0",       # For mocking in tests
-    "pytest-mcp-tools==0.2.1",   # For testing MCP tool endpoints
+    "pytest>=8.0.0",             # For running tests
+    "anyio>=4.0.0",              # For async tests
+    "pytest-mcp-tools==0.3.0",   # Generated MCP contract tests
+    "pytest-openapi>=0.4.0",     # Generated OpenAPI contract tests (--openapi-request-interval)
     "httpx>=0.28.1",             # For HTTP calls in tests
+    "fastmcp>=3.2.4,<4",         # MCP client for black-box tool calls
+    "pyyaml>=6.0",               # For reading the test config
 ]
 
 dev = [
@@ -77,6 +88,6 @@ include = ["server*"]
 version = { attr = "server.__version__" }
 
 [project.urls]
-Homepage = "https://github.com/<ORGANIZATION>/<SERVER-NAME>"
-Issues = "https://github.com/<ORGANIZATION>/<SERVER-NAME>/issues"
-Documentation = "https://<ORGANIZATION>.github.io/<SERVER-NAME>/"
+Homepage = "https://github.com/sinan-ozel/llminion"
+Issues = "https://github.com/sinan-ozel/llminion/issues"
+Documentation = "https://sinan-ozel.github.io/llminion/"

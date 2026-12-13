@@ -1,0 +1,42 @@
+# A complete server on one GPU node: llminion plus its own llama.cpp model
+# server (sinanozel/llama.cuda.6gb, Gemma 4 E2B, vision-capable).
+#
+#   helm upgrade --install llminion helm/llminion \
+#     --kube-context <context> -n llminion --create-namespace \
+#     -f helm/llminion/examples/values-gpu.yaml
+#
+# Requires the NVIDIA device plugin or GPU operator in the cluster.
+
+llamacpp:
+  enabled: true
+  image:
+    repository: sinanozel/llama.cuda.6gb
+    tag: gemma4-e2b
+  model: gemma4-e2b
+  resources:
+    limits:
+      nvidia.com/gpu: 1
+  # runtimeClassName: nvidia     # if your cluster needs it
+  # nodeSelector:
+  #   nvidia.com/gpu.present: "true"
+  tolerations:
+    - key: nvidia.com/gpu
+      operator: Exists
+      effect: NoSchedule
+
+# config.llm.base_url and config.llm.model are filled in by the chart.
+config:
+  llm:
+    timeout: 150
+  workflows:
+    - name: book_title_extraction
+      path: /v1/extract-book-title
+      description: Extracts the title of the book shown on a cover image.
+      temperature: 0
+      input_requirements:
+        content_types: [image]
+      output_schema:
+        type: string
+      prompt: |
+        The image is the cover of a book. Reply with the title of the book,
+        exactly as printed, and nothing else.
