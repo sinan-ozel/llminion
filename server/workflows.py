@@ -54,11 +54,12 @@ class WorkflowError(Exception):
         return self.kind not in ("llm_timeout", "llm_error")
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize for API responses."""
-        out: dict[str, Any] = {"type": self.kind, "message": self.message}
-        if self.llm_response is not None:
-            out["llm_response"] = self.llm_response
-        return out
+        """Serialize for API responses: callbacks and polling send the same."""
+        return {
+            "type": self.kind,
+            "message": self.message,
+            "llm_response": self.llm_response,
+        }
 
 
 @dataclass

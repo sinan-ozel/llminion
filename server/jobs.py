@@ -50,6 +50,7 @@ class JobStore:
                 "type": "interrupted",
                 "message": "The replica running this job stopped before it "
                 "finished; submit it again.",
+                "llm_response": None,
             }
             job["finished_at"] = _now()
             self._save(job)
@@ -143,7 +144,11 @@ class JobStore:
                     job["status"] = "failed"
                 except Exception as e:  # never leave a job hanging
                     logger.exception("Job %s crashed", job["job_id"])
-                    job["error"] = {"type": "internal_error", "message": str(e)}
+                    job["error"] = {
+                        "type": "internal_error",
+                        "message": str(e),
+                        "llm_response": None,
+                    }
                     job["status"] = "failed"
                 job["finished_at"] = _now()
                 self._save(job)

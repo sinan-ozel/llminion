@@ -103,6 +103,23 @@ jobs:
             echo "LLM_MIN_INTERVAL=1.5"
           } > tests/.env
 
+      # One small call before the suite: if the provider refuses (bad key, no
+      # plan or quota, unknown model) say why now, not as dozens of failures.
+      - name: Check that the LLM answers
+        run: |
+          set -a; . tests/.env; set +a
+          status=$(curl -sS --max-time 60 -o llm-body.txt -D llm-headers.txt \
+            -w '%{http_code}' "$LLM_BASE_URL/chat/completions" \
+            -H "Authorization: Bearer $LLM_API_KEY" \
+            -H 'Content-Type: application/json' \
+            -d "{\"model\":\"$LLM_MODEL\",\"max_tokens\":5,\"messages\":[{\"role\":\"user\",\"content\":\"Say ok\"}]}")
+          if [ "$status" != "200" ]; then
+            echo "::error::The LLM endpoint answered HTTP $status for model $LLM_MODEL: $(head -c 500 llm-body.txt | tr '\n' ' ')"
+            grep -i 'ratelimit\|retry-after' llm-headers.txt || true
+            exit 1
+          fi
+          echo "The LLM endpoint answers for model $LLM_MODEL."
+
       - name: Run Tests with Docker Compose
         run: |
           docker compose -f tests/docker-compose.yaml up --build --remove-orphans --force-recreate --abort-on-container-exit --exit-code-from test
