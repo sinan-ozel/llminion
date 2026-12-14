@@ -11,6 +11,7 @@ llm:
   api_key: ${LLM_API_KEY:-}   # optional
   timeout: 150                # seconds per LLM call
   max_retries: 2              # repeats after a 429, 5xx, timeout or connection error
+  min_interval: 0             # least seconds between two LLM calls (rate-limited providers)
   extra_body: {}              # merged into every completion request
 
 providers:                    # optional named endpoints, same fields as llm

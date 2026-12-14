@@ -7,6 +7,7 @@ llm:
   api_key: ${LLM_API_KEY:-}
   timeout: 150
   max_retries: ${LLM_MAX_RETRIES:-2}
+  min_interval: ${LLM_MIN_INTERVAL:-0}
 
 state:
   # Jobs and evaluations live in Redis, so the two replicas in

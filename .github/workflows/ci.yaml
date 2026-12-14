@@ -100,6 +100,7 @@ jobs:
             echo "JOBS_MAX_CONCURRENCY=1"
             echo "OPENAPI_REQUEST_INTERVAL=0.3"
             echo "LLM_MAX_RETRIES=5"
+            echo "LLM_MIN_INTERVAL=1.5"
           } > tests/.env
 
       - name: Run Tests with Docker Compose
@@ -134,13 +135,12 @@ jobs:
           if [ -f "mkdocs.yml" ] && [ -d "docs" ]; then
             echo "Documentation files found, validating..."
 
-            echo "Checking if GitHub Pages is enabled..."
+            # Not an error: the publish-docs job creates gh-pages and
+            # switches Pages on during the first stable release.
             if gh api repos/${{ github.repository }}/pages --silent 2>/dev/null; then
               echo "GitHub Pages is enabled"
             else
-              echo "::error::GitHub Pages is not enabled for this repository."
-              echo "::error::Enable it at: https://github.com/${{ github.repository }}/settings/pages"
-              exit 1
+              echo "::notice::GitHub Pages is not enabled yet; the first stable release enables it."
             fi
 
             echo "exists=true" >> $GITHUB_OUTPUT

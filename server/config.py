@@ -75,6 +75,15 @@ class LLMConfig(_Strict):
             "between tries and honor Retry-After"
         ),
     )
+    min_interval: float = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Least seconds between the starts of two calls to this endpoint, "
+            "in this process; spaces calls out for providers with a "
+            "requests-per-second limit"
+        ),
+    )
     extra_body: dict[str, Any] = Field(
         default_factory=dict,
         description="Extra fields merged into every completion request",

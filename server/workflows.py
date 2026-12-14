@@ -10,6 +10,7 @@ Guardrails applied to every LLM response:
   workflow's ``output_schema``.
 """
 
+import asyncio
 import json
 import logging
 import re
@@ -231,6 +232,23 @@ def _client(llm: LLMConfig) -> AsyncOpenAI:
     return _clients[key]
 
 
+_pace_locks: dict[str, asyncio.Lock] = {}
+_next_call_at: dict[str, float] = {}
+
+
+async def _pace(llm: LLMConfig) -> None:
+    """Wait until ``llm.min_interval`` has passed since the last call
+    started."""
+    if llm.min_interval <= 0:
+        return
+    lock = _pace_locks.setdefault(llm.base_url, asyncio.Lock())
+    async with lock:
+        wait = _next_call_at.get(llm.base_url, 0.0) - time.monotonic()
+        if wait > 0:
+            await asyncio.sleep(wait)
+        _next_call_at[llm.base_url] = time.monotonic() + llm.min_interval
+
+
 async def run_workflow(
     config: Config,
     workflow: WorkflowConfig,
@@ -256,6 +274,7 @@ async def run_workflow(
     if llm.extra_body:
         kwargs["extra_body"] = llm.extra_body
 
+    await _pace(llm)
     started = time.monotonic()
     try:
         response = await _client(llm).chat.completions.create(**kwargs)
