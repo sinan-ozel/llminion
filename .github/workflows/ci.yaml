@@ -372,7 +372,7 @@ jobs:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REGISTRY_USER: ${{ github.actor }}
         run: |
-          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          export OWNER="${GITHUB_REPOSITORY_OWNER,,}"
           docker run --rm -i \
             -e REGISTRY_TOKEN -e REGISTRY_USER -e VERSION -e OWNER \
             -v "$PWD:/workspace" -w /workspace \
