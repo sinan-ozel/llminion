@@ -36,7 +36,7 @@ llminion = "server.main:main"
 test = [
     "pytest>=8.0.0",             # For running tests
     "anyio>=4.0.0",              # For async tests
-    "pytest-mcp-tools==0.3.0",   # Generated MCP contract tests
+    "pytest-mcp-tools==0.3.1",   # Generated MCP contract tests
     "pytest-openapi>=0.4.0",     # Generated OpenAPI contract tests (--openapi-request-interval)
     "httpx>=0.28.1",             # For HTTP calls in tests
     "fastmcp>=3.2.4,<4",         # MCP client for black-box tool calls
