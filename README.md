@@ -295,6 +295,7 @@ The only requirement is **Docker**. Every task runs in a container and has a mat
 | Task | Command |
 |---|---|
 | test | `docker compose -f tests/docker-compose.yaml up --build --abort-on-container-exit --exit-code-from test` |
+| integration | `docker compose -f tests/integration/docker-compose.yaml up --build --abort-on-container-exit --exit-code-from test` (real LLM from `tests/.env`) |
 | lint | `docker compose -f lint/docker-compose.yaml up --build --abort-on-container-exit --exit-code-from linter` |
 | reformat | `docker compose -f reformat/docker-compose.yaml up --build --abort-on-container-exit --exit-code-from reformat` |
 | helm-lint | `docker compose -f helm-lint/docker-compose.yaml run --rm --build check-config` |
@@ -302,11 +303,7 @@ The only requirement is **Docker**. Every task runs in a container and has a mat
 
 ### Tests
 
-The tests are black-box. A single environment, [tests/docker-compose.yaml](tests/docker-compose.yaml), starts the server configured by [tests/llminion.yaml](tests/llminion.yaml). That server calls a **real LLM**, whose endpoint comes from `tests/.env`:
-
-```bash
-cp tests/.env.example tests/.env   # LLM_BASE_URL, LLM_MODEL, optional LLM_API_KEY
-```
+The tests are black-box. A single environment, [tests/docker-compose.yaml](tests/docker-compose.yaml), starts the server configured by [tests/llminion.yaml](tests/llminion.yaml). That server calls [tests/stub-llm](tests/stub-llm/src/stub_llm.py), a fake OpenAI-compatible LLM that recognizes each test workflow by its prompt and answers with untidy output (whitespace, code fences) for the guardrails to clean up. The suite needs no model, no key and no network.
 
 The environment also runs Redis and **two replicas** of the server that share it, exactly like the chart.
 
@@ -316,11 +313,18 @@ The test runner only talks HTTP to the server:
 - [pytest-mcp-tools](https://github.com/sinan-ozel/pytest-mcp-tools) generates contract tests for every MCP tool from its schema and examples.
 - [pytest-openapi](https://github.com/sinan-ozel/pytest-openapi) generates contract tests for every REST endpoint from `/openapi.json`.
 
-Adding a workflow to `tests/llminion.yaml` automatically adds its contract tests.
+Adding a workflow to `tests/llminion.yaml` automatically adds its contract tests. Teach the stub its answer in `answer()` in [tests/stub-llm/src/stub_llm.py](tests/stub-llm/src/stub_llm.py); otherwise the stub returns the example JSON from the format instructions, or `ok`.
+
+The **integration test** ([tests/integration](tests/integration/test_real_llm.py)) is the one test against a real LLM: a single `extract_person` call, with retries off. Its endpoint comes from `tests/.env`:
+
+```bash
+cp tests/.env.example tests/.env   # LLM_BASE_URL, LLM_MODEL, optional LLM_API_KEY
+docker compose -f tests/integration/docker-compose.yaml up --build --abort-on-container-exit --exit-code-from test
+```
 
 ### CI/CD
 
-[.github/workflows/ci.yaml](.github/workflows/ci.yaml): reformat, then lint and test; helm-lint; validate docs; then publish on `main`: the image to Docker Hub and, on a stable release, the Helm chart to `oci://ghcr.io/sinan-ozel/charts/llminion`. The CI jobs run the same compose files as the VS Code tasks. A stable release happens when `__version__` in [server/__init__.py](server/__init__.py) is above the last tag. The test job writes `tests/.env` for Mistral's API (`mistral-small-latest`, key from the secret `MISTRAL_API_KEY`), runs one LLM call at a time and uses `--openapi-request-interval` to stay under the free tier's 1 request per second. See [.github/SECRETS.md](.github/SECRETS.md).
+[.github/workflows/ci.yaml](.github/workflows/ci.yaml): reformat, then lint and test; helm-lint; validate docs; then publish on `main`: the image to Docker Hub and, on a stable release, the Helm chart to `oci://ghcr.io/sinan-ozel/charts/llminion`. The CI jobs run the same compose files as the VS Code tasks. A stable release happens when `__version__` in [server/__init__.py](server/__init__.py) is above the last tag. The test job runs the suite against the stub LLM. After it passes, the integration job writes `tests/.env` for Mistral's API (`ministral-8b-latest`, key from the secret `MISTRAL_API_KEY`) and runs the integration test: one LLM call per pipeline. Publishing waits for both. See [.github/SECRETS.md](.github/SECRETS.md).
 
 ### Layout
 

@@ -4,12 +4,23 @@
     {
       "label": "test",
       "type": "shell",
-      "command": "docker rm -f llminion llminion-2 test-runner 2>/dev/null || true && docker compose -f ${workspaceFolder}/tests/docker-compose.yaml up --build --remove-orphans --force-recreate --abort-on-container-exit --exit-code-from test",
+      "command": "docker rm -f llminion llminion-2 stub-llm test-runner 2>/dev/null || true && docker compose -f ${workspaceFolder}/tests/docker-compose.yaml up --build --remove-orphans --force-recreate --abort-on-container-exit --exit-code-from test",
       "problemMatcher": [],
       "group": {
         "kind": "test",
         "isDefault": true
       },
+      "presentation": {
+        "reveal": "always",
+        "panel": "new"
+      }
+    },
+    {
+      "label": "integration",
+      "type": "shell",
+      "command": "docker rm -f llminion-integration integration-runner 2>/dev/null || true && docker compose -f ${workspaceFolder}/tests/integration/docker-compose.yaml up --build --remove-orphans --force-recreate --abort-on-container-exit --exit-code-from test",
+      "problemMatcher": [],
+      "group": "test",
       "presentation": {
         "reveal": "always",
         "panel": "new"

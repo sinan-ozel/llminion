@@ -1,5 +1,7 @@
 # Test configuration: the whole server under test is defined here.
-# ${VAR} references come from tests/.env (see tests/.env.example).
+# ${VAR} references come from the compose file: tests/docker-compose.yaml
+# points the LLM at the stub; tests/integration/docker-compose.yaml reads
+# tests/.env (see tests/.env.example).
 
 llm:
   base_url: ${LLM_BASE_URL}
@@ -18,7 +20,7 @@ state:
   lease_ttl: 6
 
 jobs:
-  # CI lowers this for rate-limited providers (see tests/.env.example).
+  # LLM calls the server runs at once.
   max_concurrency: ${JOBS_MAX_CONCURRENCY:-2}
   # Callbacks may only go to the test runner (never to hosts that
   # pytest-openapi invents, such as example.com).
