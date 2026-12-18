@@ -36,9 +36,12 @@ All LLM output, whether it comes through MCP, REST or evaluation, goes through `
 ## Testing
 
 All tests are black-box: call an endpoint, check the response. `tests/docker-compose.yaml` is the single environment:
-- `redis` and two replicas, `llminion` and `llminion-2` (the root Dockerfile, sharing state through Redis), configured by `tests/llminion.yaml`, calling the LLM from `tests/.env` (gitignored; copy from `tests/.env.example`)
+- `redis` and two replicas, `llminion` and `llminion-2` (the root Dockerfile, sharing state through Redis), configured by `tests/llminion.yaml`
+- `stub-llm` (`tests/stub-llm`): a fake OpenAI-compatible LLM, standard library only. It picks its answer by the workflow's system prompt and returns untidy output (padding, fences) so the guardrails run. Image requests take `STUB_IMAGE_LATENCY` (2 s) so evaluations stay "running" long enough to be watched and cancelled.
 - `test`: pytest with `--mcp-tools` and `--openapi`; receives callbacks on `http://test:9000` (the test config allows only that host)
 
-Add a workflow to `tests/llminion.yaml` to get its generated contract tests. pytest-mcp-tools calls tools with a 10 s timeout, so MCP examples must answer quickly.
+Add a workflow to `tests/llminion.yaml` to get its generated contract tests, and add its answer to `answer()` in the stub. pytest-mcp-tools calls tools with a 10 s timeout, so MCP examples must answer quickly.
 
-Tasks: `test`, `lint`, `reformat`, `helm-lint`, `inspector`, `validate-docs` (see `.vscode/tasks.json`).
+The only real LLM call is `tests/integration` (its own compose, one server, `LLM_MAX_RETRIES=0`, endpoint from the gitignored `tests/.env`). CI runs it once after the stub suite passes, against Mistral; keep it to one call, since the free tier allows about 2 requests per minute.
+
+Tasks: `test`, `integration`, `lint`, `reformat`, `helm-lint`, `inspector`, `validate-docs` (see `.vscode/tasks.json`).

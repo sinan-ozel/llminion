@@ -1,0 +1,46 @@
+# The single integration test against a real LLM, configured by tests/.env
+# (see tests/.env.example). One server, no Redis, retries off: the test makes
+# exactly one LLM call. The main suite (tests/docker-compose.yaml) uses the
+# stub LLM instead.
+services:
+  llminion:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: llminion-test:latest
+    container_name: llminion-integration
+    env_file:
+      - ../.env
+    environment:
+      LLMINION_CONFIG: /config/llminion.yaml
+      LLM_MAX_RETRIES: "0"
+      LLM_MIN_INTERVAL: "0"
+    volumes:
+      - ../llminion.yaml:/config/llminion.yaml:ro
+      - ../images:/config/images:ro
+    networks:
+      - integration-network
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=4)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  test:
+    build:
+      context: ../..
+      dockerfile: tests/Dockerfile
+    container_name: integration-runner
+    depends_on:
+      llminion:
+        condition: service_healthy
+    environment:
+      - LLMINION_URL=http://llminion:8000
+    command: ["pytest", "-v", "tests/integration"]
+    networks:
+      - integration-network
+
+networks:
+  integration-network:
+    driver: bridge

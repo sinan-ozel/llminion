@@ -1,9 +1,19 @@
 # One test environment: the server is built from the root Dockerfile and
-# configured entirely by tests/llminion.yaml; the LLM it calls is the
-# existing server named in tests/.env. Two replicas of the server share their
-# jobs and evaluations through Redis, exactly as in the Helm chart. The test
-# runner is black-box: it only talks to llminion over HTTP (REST + MCP) and
-# receives callbacks on :9000.
+# configured entirely by tests/llminion.yaml. The LLM it calls is stub-llm, a
+# fake OpenAI-compatible server (tests/stub-llm), so the suite needs no key,
+# no model and no rate limit. Two replicas of the server share their jobs and
+# evaluations through Redis, exactly as in the Helm chart. The test runner is
+# black-box: it only talks to llminion over HTTP (REST + MCP) and receives
+# callbacks on :9000.
+#
+# The one test against a real LLM is tests/integration/docker-compose.yaml.
+x-llminion-env: &llminion-env
+  LLMINION_CONFIG: /config/llminion.yaml
+  REDIS_HOST: redis
+  LLM_BASE_URL: http://stub-llm:8080/v1
+  LLM_MODEL: stub
+  LLM_API_KEY: stub
+
 services:
   redis:
     image: redis:7-alpine
@@ -15,19 +25,30 @@ services:
       timeout: 3s
       retries: 15
 
+  stub-llm:
+    build:
+      context: stub-llm
+    image: llminion-stub-llm:latest
+    container_name: stub-llm
+    networks:
+      - test-network
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=4)"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
   llminion:
     build:
       context: ..
       dockerfile: Dockerfile
     image: llminion-test:latest
     container_name: llminion
-    env_file:
-      - .env
-    environment:
-      - LLMINION_CONFIG=/config/llminion.yaml
-      - REDIS_HOST=redis
+    environment: *llminion-env
     depends_on:
       redis:
+        condition: service_healthy
+      stub-llm:
         condition: service_healthy
     volumes:
       - ./llminion.yaml:/config/llminion.yaml:ro
@@ -45,11 +66,7 @@ services:
   llminion-2:
     image: llminion-test:latest
     container_name: llminion-2
-    env_file:
-      - .env
-    environment:
-      - LLMINION_CONFIG=/config/llminion.yaml
-      - REDIS_HOST=redis
+    environment: *llminion-env
     depends_on:
       llminion:
         condition: service_healthy
@@ -86,7 +103,7 @@ services:
       - --openapi=http://llminion:8000
       - --openapi-ignore=^/(mcp|private)
       - --openapi-no-strict-example-checking
-      - --openapi-request-interval=${OPENAPI_REQUEST_INTERVAL:-0}
+      - --ignore=tests/integration
       - tests/
     networks:
       - test-network

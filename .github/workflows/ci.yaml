@@ -78,11 +78,29 @@ jobs:
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      # The tests call a real LLM: Mistral's API, with the key in the
-      # MISTRAL_API_KEY secret. The free tier allows 1 request per second, so
-      # the server runs one LLM call at a time and pytest-openapi spaces its
-      # generated requests. Override the model with the repository variable
-      # LLM_MODEL (it must accept images and JSON mode).
+      # The suite runs against tests/stub-llm, a fake OpenAI-compatible LLM:
+      # no key, no rate limit. The one real LLM call is the integration job.
+      - name: Run Tests with Docker Compose
+        run: |
+          docker compose -f tests/docker-compose.yaml up --build --remove-orphans --force-recreate --abort-on-container-exit --exit-code-from test
+
+  # One call to a real LLM (Mistral's API, key in the MISTRAL_API_KEY secret)
+  # through one workflow, after the stub suite has passed. The server runs
+  # with retries off, so this is exactly one request. Override the model with
+  # the repository variable LLM_MODEL (it must accept JSON mode).
+  integration:
+    name: Integration Test (real LLM)
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.head_ref || github.ref }}
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
       - name: Create tests/.env
         env:
           MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
@@ -95,34 +113,13 @@ jobs:
           echo "::add-mask::$MISTRAL_API_KEY"
           {
             echo "LLM_BASE_URL=https://api.mistral.ai/v1"
-            echo "LLM_MODEL=${LLM_MODEL:-mistral-small-latest}"
+            echo "LLM_MODEL=${LLM_MODEL:-ministral-8b-latest}"
             echo "LLM_API_KEY=$MISTRAL_API_KEY"
-            echo "JOBS_MAX_CONCURRENCY=1"
-            echo "OPENAPI_REQUEST_INTERVAL=0.3"
-            echo "LLM_MAX_RETRIES=5"
-            echo "LLM_MIN_INTERVAL=1.5"
           } > tests/.env
 
-      # One small call before the suite: if the provider refuses (bad key, no
-      # plan or quota, unknown model) say why now, not as dozens of failures.
-      - name: Check that the LLM answers
+      - name: Run the integration test
         run: |
-          set -a; . tests/.env; set +a
-          status=$(curl -sS --max-time 60 -o llm-body.txt -D llm-headers.txt \
-            -w '%{http_code}' "$LLM_BASE_URL/chat/completions" \
-            -H "Authorization: Bearer $LLM_API_KEY" \
-            -H 'Content-Type: application/json' \
-            -d "{\"model\":\"$LLM_MODEL\",\"max_tokens\":5,\"messages\":[{\"role\":\"user\",\"content\":\"Say ok\"}]}")
-          if [ "$status" != "200" ]; then
-            echo "::error::The LLM endpoint answered HTTP $status for model $LLM_MODEL: $(head -c 500 llm-body.txt | tr '\n' ' ')"
-            grep -i 'ratelimit\|retry-after' llm-headers.txt || true
-            exit 1
-          fi
-          echo "The LLM endpoint answers for model $LLM_MODEL."
-
-      - name: Run Tests with Docker Compose
-        run: |
-          docker compose -f tests/docker-compose.yaml up --build --remove-orphans --force-recreate --abort-on-container-exit --exit-code-from test
+          docker compose -f tests/integration/docker-compose.yaml up --build --remove-orphans --force-recreate --abort-on-container-exit --exit-code-from test
 
   helm-lint:
     name: Lint Helm Chart
@@ -216,7 +213,7 @@ jobs:
       id-token: write
       contents: write
       packages: write
-    needs: [test, lint, helm-lint, detect-changes, validate-docs]
+    needs: [test, integration, lint, helm-lint, detect-changes, validate-docs]
     if: needs.detect-changes.outputs.changed == 'true' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.event.pull_request.merged == true)
     outputs:
       is_stable: ${{ steps.set-version.outputs.is_stable }}

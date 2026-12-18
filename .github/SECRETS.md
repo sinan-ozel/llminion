@@ -44,19 +44,24 @@ Used for:
 
 ---
 
-## LLM for the tests
+## LLM for the integration test
 
-The test job runs the black-box suite against Mistral's API (free tier: 1
-request per second, so CI runs one LLM call at a time and spaces the
-requests that pytest-openapi generates).
+The test job needs no LLM: it runs against `tests/stub-llm`. After it passes,
+the integration job makes **one** call to Mistral's API through the
+`extract_person` workflow (retries off), so the free tier's rate limits do
+not matter.
 
 | Name | Kind | Value |
 |---|---|---|
 | `MISTRAL_API_KEY` | repository **secret** | required; create it in the Mistral console |
-| `LLM_MODEL` | repository **variable** | optional; default `mistral-small-latest` (must accept images and JSON mode) |
+| `LLM_MODEL` | repository **variable** | optional; default `ministral-8b-latest` (must accept JSON mode) |
 
-Secrets are not available to pull requests from forks, so the test job fails
-there with a clear message.
+Check a model's limit before choosing it: Mistral reports it in the
+`x-ratelimit-limit-req-minute` response header, and some free-tier models
+(for example `mistral-small-latest`) have a limit of 0.
+
+Secrets are not available to pull requests from forks, so the integration job
+fails there with a clear message; the test job still runs.
 
 ---
 
